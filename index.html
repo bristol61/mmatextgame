@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MMA Career — Text RPG</title>
+  <meta name="theme-color" content="#cc0000">
+  <link rel="manifest" href="manifest.json">
+  <style>
+    :root { --bg:#111; --fg:#f5f5f5; --muted:#bbb; --accent:#cc0000; --card:#1a1a1a; }
+    html,body { margin:0; padding:0; background:var(--bg); color:var(--fg); font-family: system-ui, -apple-system, Inter, Roboto, Arial, sans-serif; }
+    header { position:sticky; top:0; background:linear-gradient(180deg, rgba(0,0,0,.8), rgba(0,0,0,0)); padding:16px 16px 8px; backdrop-filter: blur(6px); }
+    h1 { margin:0; font-size:20px; letter-spacing:.5px; }
+    main { max-width:800px; margin:0 auto; padding:16px; }
+    .card { background:var(--card); border:1px solid #222; border-radius:12px; padding:16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    .log { white-space:pre-wrap; line-height:1.45; }
+    .choices { display:grid; gap:10px; margin-top:12px; }
+    button { padding:12px 14px; background:#222; color:var(--fg); border:1px solid #2a2a2a; border-radius:10px; font-weight:600; }
+    button.primary { background:var(--accent); border-color:#a30000; }
+    button:active { transform:translateY(1px); }
+    .row { display:flex; gap:10px; flex-wrap:wrap; }
+    input, select { padding:12px; border-radius:10px; border:1px solid #2a2a2a; background:#1a1a1a; color:var(--fg); }
+    .muted { color:var(--muted); font-size:12px; }
+    footer { text-align:center; color:#777; padding:24px 8px; font-size:12px; }
+    .pill { display:inline-block; padding:4px 8px; border-radius:999px; background:#222; border:1px solid #2a2a2a; margin-right:6px; font-size:12px; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <h1>MMA Career — Text RPG</h1>
+      <div>
+        <button id="saveBtn" title="Save to device">Save</button>
+        <button id="loadBtn" title="Load from device">Load</button>
+        <button id="resetBtn" title="New game">New</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="card">
+      <div id="log" class="log"></div>
+      <div id="choices" class="choices"></div>
+    </div>
+    <p class="muted">Tip: Add to your home screen for a full-screen, offline-capable app.</p>
+    <footer>© 2025 You — Not affiliated with UFC. Avoid trademarked names & logos.</footer>
+  </main>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js'));
+    }
+
+    const state = {
+      version: 1,
+      step: 'intro',
+      player: { name:'', country:'', city:'', amateur:false, amateurDiscipline:'MMA', styles:[], ratings:{}, stats:{ striking:0.5, grappling:0.5, cardio:0.5, chin:0.5 } },
+      career: { wins:0, losses:0, draws:0, fights:[] }
+    };
+
+    const ALL_STYLES = ['Muay Thai','Boxing','BJJ','Wrestling','Sambo','Judo','Karate','Taekwondo'];
+    const RANK_WEIGHTS = {1:1.0, 2:0.92, 3:0.84};
+    const STYLE_BONUS = {
+      'Muay Thai': { striking:+0.08 },
+      'Boxing':    { striking:+0.07 },
+      'BJJ':       { grappling:+0.10 },
+      'Wrestling': { grappling:+0.09 },
+      'Sambo':     { grappling:+0.08 },
+      'Judo':      { grappling:+0.07 },
+      'Karate':    { striking:+0.05 },
+      'Taekwondo': { striking:+0.05 },
+    };
+
+    const logEl = document.getElementById('log');
+    const choicesEl = document.getElementById('choices');
+    const saveBtn = document.getElementById('saveBtn');
+    const loadBtn = document.getElementById('loadBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    function nl(s=''){ logEl.innerHTML += s + '\n'; logEl.scrollTop = logEl.scrollHeight; }
+    function clearUI(){ logEl.innerHTML=''; choicesEl.innerHTML=''; }
+    function btn(label, fn, cls=''){ const b=document.createElement('button'); b.textContent=label; if(cls) b.classList.add(cls); b.onclick=fn; return b; }
+    function choice(label, fn){ choicesEl.appendChild(btn(label, fn)); }
+    function primary(label, fn){ choicesEl.appendChild(btn(label, fn, 'primary')); }
+
+    function save() { localStorage.setItem('mma_rpg_save', JSON.stringify(state)); alert('Saved to this device.'); }
+    function load() {
+      const raw = localStorage.getItem('mma_rpg_save');
+      if(!raw){ alert('No save found.'); return; }
+      const obj = JSON.parse(raw);
+      for(const k in obj) state[k]=obj[k];
+      render();
+      alert('Loaded from this device.');
+    }
+    function resetGame() { localStorage.removeItem('mma_rpg_save'); location.reload(); }
+    saveBtn.onclick = save; loadBtn.onclick = load; resetBtn.onclick = resetGame;
+
+    function render() {
+      clearUI();
+      switch(state.step) {
+        case 'intro': intro(); break;
+        case 'askName': askName(); break;
+        case 'askLocation': askLocation(); break;
+        case 'pickStyles': pickStyles(); break;
+        case 'rankStyles': rankStyles(); break;
+        case 'amateur': amateurStep(); break;
+        case 'fightSetup': fightSetup(); break;
+        case 'round': roundLoop(); break;
+        case 'result': fightResult(); break;
+        default: intro();
+      }
+    }
+
+    function intro() {
+      nl('Welcome to your MMA journey.\n');
+      nl('You will pick **three** martial arts, rank them 1 (best), 2 (slightly better than 3), 3 (slightly worse).');
+      nl('Choose your country and city. Decide whether to take amateur bouts first.\n');
+      primary('Start', () => { state.step='askName'; render(); });
+    }
+
+    function askName() {
+      nl('What is your name?');
+      const inp = document.createElement('input');
+      inp.placeholder = 'Your fighter name';
+      choicesEl.appendChild(inp);
+      primary('Continue', () => {
+        state.player.name = (inp.value || 'Prospect').trim();
+        state.step='askLocation'; render();
+      });
+    }
+
+    function askLocation() {
+      nl('Where do you train?');
+      const country = document.createElement('input'); country.placeholder='Country';
+      const city = document.createElement('input'); city.placeholder='City';
+      const row = document.createElement('div'); row.className='row'; row.append(country, city);
+      choicesEl.appendChild(row);
+      primary('Continue', () => {
+        state.player.country = country.value || 'USA';
+        state.player.city = city.value || 'Miami, OK';
+        state.step='pickStyles'; render();
+      });
+    }
+
+    function pickStyles() {
+      nl('Pick **three** martial arts:');
+      const selected = new Set(state.player.styles);
+      const grid = document.createElement('div'); grid.className='row';
+      ALL_STYLES.forEach(s => {
+        const b = btn((selected.has(s)?'✓ ':'') + s, () => {
+          if(selected.has(s)) selected.delete(s);
+          else if(selected.size<3) selected.add(s);
+          renderPick();
+        });
+        b.style.minWidth='130px';
+        grid.appendChild(b);
+      });
+      function renderPick(){
+        grid.querySelectorAll('button').forEach((b,i)=>{
+          const s = ALL_STYLES[i];
+          b.textContent = (selected.has(s)?'✓ ':'') + s;
+        });
+      }
+      choicesEl.appendChild(grid);
+      primary('Confirm', () => {
+        if(selected.size!==3){ alert('Pick exactly three.'); return; }
+        state.player.styles = Array.from(selected);
+        state.step='rankStyles'; render();
+      });
+    }
+
+    function rankStyles() {
+      nl('Rank your three styles: 1 (best), 2 (slightly better than 3), 3 (slightly worse).\nEach rank must be used once.');
+      const ranks = {};
+      state.player.styles.forEach(style => {
+        const wrap = document.createElement('div');
+        wrap.className='row';
+        const label = document.createElement('div'); label.className='pill'; label.textContent=style;
+        const sel = document.createElement('select');
+        [1,2,3].forEach(n => {
+          const opt = document.createElement('option'); opt.value=n; opt.textContent='Rank '+n;
+          sel.appendChild(opt);
+        });
+        sel.onchange = () => { ranks[style] = parseInt(sel.value,10); };
+        wrap.append(label, sel);
+        choicesEl.appendChild(wrap);
+      });
+      primary('Confirm', () => {
+        const vals = Object.values(ranks);
+        if(vals.length!==3 || new Set(vals).size!==3){ alert('Use each rank once (1, 2, 3).'); return; }
+        state.player.ratings = ranks;
+        ['striking','grappling'].forEach(k => state.player.stats[k]=0.5);
+        for(const s of state.player.styles){
+          const w = RANK_WEIGHTS[state.player.ratings[s]] || 0.9;
+          const bonus = STYLE_BONUS[s] || {};
+          for(const k in bonus){
+            state.player.stats[k] = clamp(state.player.stats[k] + bonus[k]*w, 0.2, 0.95);
+          }
+        }
+        state.step='amateur'; render();
+      });
+    }
+
+    function amateurStep() {
+      nl('Do you want to take amateur bouts first?');
+      const yes = btn('Yes — Do Amateurs', () => { state.player.amateur=true; askDisc(); });
+      const no = btn('No — Go Pro', () => { state.player.amateur=false; state.step='fightSetup'; render(); });
+      choicesEl.append(yes, no);
+      function askDisc(){
+        clearUI();
+        nl('Pick your amateur discipline:');
+        const d = document.createElement('select');
+        ['MMA','Muay Thai','Boxing','BJJ','Wrestling'].forEach(x=>{
+          const o=document.createElement('option'); o.value=x; o.textContent=x; d.appendChild(o);
+        });
+        choicesEl.appendChild(d);
+        primary('Continue', ()=>{ state.player.amateurDiscipline = d.value; state.step='fightSetup'; render(); });
+      }
+    }
+
+    function fightSetup() {
+      const opp = genOpponent();
+      state.career.fights.push({ opponent: opp, rounds:[], result:null });
+      nl(`Fight booked: You vs ${opp.name} (${opp.style}).`);
+      nl(`Venue: ${state.player.city}, ${state.player.country}. Best of 3 rounds.`);
+      state.step='round'; render();
+    }
+
+    function genOpponent() {
+      const names = ['Torres','Nguyen','Silva','Johnson','Lee','Garcia','Ivanov','Santos','Carter','Kim','Okada'];
+      const style = ALL_STYLES[Math.floor(Math.random()*ALL_STYLES.length)];
+      const opp = {
+        name: names[Math.floor(Math.random()*names.length)],
+        style, stats:{
+          striking: 0.45 + Math.random()*0.35,
+          grappling: 0.45 + Math.random()*0.35,
+          cardio: 0.45 + Math.random()*0.35,
+          chin: 0.45 + Math.random()*0.35
+        }
+      };
+      const b = STYLE_BONUS[style]||{};
+      for(const k in b) opp.stats[k] = clamp(opp.stats[k] + b[k]*0.85, 0.2, 0.95);
+      return opp;
+    }
+
+    function roundLoop() {
+      const fight = state.career.fights[state.career.fights.length-1];
+      const r = (fight.rounds.length||0)+1;
+      if(r>3){ state.step='result'; render(); return; }
+
+      nl(`\nRound ${r}: pick a tactic.`);
+      choice('Pressure — push the pace', ()=> resolveRound('pressure'));
+      choice('Counter — pick safe shots', ()=> resolveRound('counter'));
+      choice('Wrestle — clinch & takedown', ()=> resolveRound('wrestle'));
+      choice('Kick-heavy — manage range', ()=> resolveRound('kicks'));
+    }
+
+    function resolveRound(tactic) {
+      const fight = state.career.fights[state.career.fights.length-1];
+      const p = state.player.stats;
+      const o = fight.opponent.stats;
+      let atk = p.striking*0.6 + p.grappling*0.4 + (p.cardio*0.2);
+      let def = p.chin*0.5 + p.cardio*0.3;
+      let oAtk = o.striking*0.6 + o.grappling*0.4 + (o.cardio*0.2);
+      let oDef = o.chin*0.5 + o.cardio*0.3;
+
+      const mods = {
+        pressure: { atk:+0.05, def:-0.02 },
+        counter:  { atk:+0.02, def:+0.03 },
+        wrestle:  { atk:+0.04, def:+0.00, grap:+0.03 },
+        kicks:    { atk:+0.03, def:+0.01 }
+      };
+      const m = mods[tactic];
+      if(m){ atk += m.atk||0; def += m.def||0; atk += (m.grap||0)*(p.grappling-0.5)*2; }
+
+      const rnd = () => (Math.random()-0.5)*0.08;
+      const pScore = clamp(atk - (oDef*0.4) + rnd(), 0, 2);
+      const oScore = clamp(oAtk - (def*0.4) + rnd(), 0, 2);
+
+      const outcome = pScore >= oScore ? 'you' : 'opp';
+      const detail = outcome==='you' ? `You edge it (${pScore.toFixed(2)} vs ${oScore.toFixed(2)}).`
+                                     : `Opponent gets it (${oScore.toFixed(2)} vs ${pScore.toFixed(2)}).`;
+      nl(detail);
+      fight.rounds.push({ tactic, pScore, oScore, winner: outcome });
+      state.step='round'; render();
+    }
+
+    function fightResult() {
+      const fight = state.career.fights[state.career.fights.length-1];
+      const you = fight.rounds.filter(r=>r.winner==='you').length;
+      const opp = fight.rounds.filter(r=>r.winner==='opp').length;
+      let result = 'Draw';
+      if(you>opp) { result='Win'; state.career.wins++; }
+      else if(opp>you) { result='Loss'; state.career.losses++; }
+      nl(`\nResult: ${result}. Rounds — You ${you} : ${opp} Opp.`);
+      nl(`Record: ${state.career.wins}-${state.career.losses}-${state.career.draws}`);
+      primary('Book Next Fight', ()=>{ state.step='fightSetup'; render(); });
+    }
+
+    function clamp(v,min,max){ return Math.max(min, Math.min(max, v)); }
+
+    render();
+  </script>
+</body>
+</html>
